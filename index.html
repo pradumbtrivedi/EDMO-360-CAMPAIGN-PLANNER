@@ -1,0 +1,66 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EDMO 360 Campaign Planner</title>
+<style>
+:root{color-scheme:light dark}
+body{font:16px/1.5 system-ui,sans-serif;max-width:46rem;margin:auto;padding:1rem}
+h1,h2{color:light-dark(#173f73,#9cc4ff)}
+section{border-top:1px solid #8886;padding:.5rem 0 1rem}
+label{display:block;margin:.4rem 0}
+input,textarea{font:inherit;width:100%;box-sizing:border-box;padding:.35rem}
+input[type=checkbox]{width:auto}
+button{font:inherit;padding:.4rem .9rem;margin:.3rem .3rem 0 0}
+.err{color:light-dark(#a40000,#ff9a9a)}
+</style>
+<h1>Connected University campaign planner</h1>
+<p id="msg" class="err" role="alert"></p><main id="app"></main>
+<script>
+const $ = s => document.querySelector(s);
+const esc = v => String(v).replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
+const input = (name, value = '', type = 'text') => `<label>${name}<input name="${name}" type="${type}" value="${esc(value)}"></label>`;
+let data;
+async function api(action, body = {}) {
+  const res = await fetch('/api/' + action, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const out = await res.json();
+  $('#msg').textContent = res.ok ? '' : out.error;
+  if (res.status === 401 && action !== 'login') { $('#msg').textContent = ''; return login(); }
+  if (!res.ok) return;
+  if (action === 'login') return api('state');
+  data = out; render();
+}
+function login() {
+  $('#app').innerHTML = `<section id="login">${input('email', 'marketing@example.edu')}${input('password', '', 'password')}<button data-do="login">Sign in</button></section>`;
+}
+const values = el => Object.fromEntries([...el.querySelectorAll('[name]')].map(i => [i.name, i.value]));
+function total() {
+  const rows = [...document.querySelectorAll('.opt')].filter(r => r.querySelector('[type=checkbox]').checked);
+  let spend = 0, regs = 0;
+  for (const r of rows) { const b = +r.querySelector('[type=number]').value; spend += b; regs += b / r.dataset.cpr; }
+  $('#total').textContent = `Selected: $${spend} of $${data.campaign.brief.budget}. Estimated ${Math.floor(regs)} registrations, goal ${data.campaign.brief.goal}.`;
+}
+function render() {
+  const c = data.campaign, b = c?.brief || {};
+  let html = '';
+  if (!c?.launched) html += `<section id="brief"><h2>Brief</h2>${[['eventType'], ['program'], ['title'], ['date', 'datetime-local'], ['audience'], ['goal', 'number'], ['budget', 'number']].map(([k, t]) => input(k, b[k], t)).join('')}<button data-do="brief">Get recommendations</button></section>`;
+  if (c && !c.launched) html += `<section><h2>Recommendations</h2>${c.options.map(o => `<div class="opt" data-channel="${o.channel}" data-cpr="${o.cpr}"><label><input type="checkbox" ${o.selected ? 'checked' : ''}> <b>${o.channel}</b>: ${esc(o.reason)} for ${esc(o.audience)} ($${o.cpr} per registration)</label><input type="number" min="0" value="${o.budget}" aria-label="${o.channel} budget"><span></span></div>`).join('')}<p id="total"></p><button data-do="plan">Approve plan</button></section>`;
+  if (c?.assets.length && !c.launched) html += `<section><h2>Drafts</h2>${c.assets.map(a => `<section data-id="${a.id}" data-version="${a.version}"><b>${a.type} ${a.channel || ''}</b> ${a.approved ? '✓ Approved' : 'Needs approval'}${Object.entries(a.content).map(([k, v]) => `<label>${k}<textarea name="${k}">${esc(v)}</textarea></label>`).join('')}<p class="err">${a.errors.map(esc).join('<br>')}</p><button data-do="edit">Save edit</button><button data-do="regenerate">Regenerate</button><button data-do="approve">Approve</button></section>`).join('')}<button data-do="launch" ${c.assets.every(a => a.approved) ? '' : 'disabled'}>Launch campaigns</button></section>`;
+  if (c?.launched) html += `<section><h2>Live (simulated)</h2><ul>${c.options.filter(o => o.selected).map(o => `<li>${o.channel}: $${o.budget}</li>`).join('')}</ul><p>Landing page and registration form are live.</p><button data-do="new">Plan another campaign</button></section>`;
+  html += `<section><h2>Audit log</h2><ul>${data.audit.map(l => `<li>${new Date(l.time).toLocaleString()}, ${l.user}, ${esc(l.action)}</li>`).join('')}</ul></section>`;
+  $('#app').innerHTML = html;
+  if (c && !c.launched) total();
+}
+document.addEventListener('input', e => e.target.closest('.opt') && total());
+document.addEventListener('click', e => {
+  const act = e.target.dataset.do;
+  if (!act) return;
+  if (act === 'login' || act === 'brief') return api(act, values($('#' + act)));
+  if (act === 'new') { data.campaign = null; return render(); }
+  if (act === 'plan') return api(act, { picks: [...document.querySelectorAll('.opt')].filter(r => r.querySelector('[type=checkbox]').checked).map(r => ({ channel: r.dataset.channel, budget: +r.querySelector('[type=number]').value })) });
+  if (act === 'launch') return confirm('Launch all approved campaigns?') && api(act, { confirm: true });
+  const card = e.target.closest('[data-id]');
+  const unsaved = [...card.querySelectorAll('textarea')].some(t => t.value !== t.defaultValue);
+  if (act === 'approve' && unsaved) return $('#msg').textContent = 'Save your edit before approving.', scrollTo(0, 0);
+  api(act, { id: +card.dataset.id, version: +card.dataset.version, content: values(card) });
+});
+api('state');
+</script>
